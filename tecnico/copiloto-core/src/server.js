@@ -64,6 +64,6 @@ export const servidor = http.createServer(async (req, res) => {
   }
 });
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
   servidor.listen(config.puerto, () => console.log(`copiloto-core en :${config.puerto}${DRY_RUN ? ' (modo de prueba: no envía nada a Meta ni a Chatwoot)' : ''}`));
 }

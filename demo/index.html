@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copiloto Comercial · La Digital (demo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@800;900&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header>
+  <div class="wm">LA DIGITAL</div>
+  <div class="sub">Copiloto Comercial · prototipo navegable · datos ficticios</div>
+  <nav aria-label="Vistas">
+    <button data-view="vivo" aria-current="true">En vivo</button>
+    <button data-view="gerencia">Gerencia <span id="gerBadge"></span></button>
+    <button data-view="dashboard">Dashboard</button>
+    <button data-view="como">Cómo funciona</button>
+  </nav>
+</header>
+
+<div class="bar" id="escenarios">
+  <b>Escenarios:</b>
+  <button data-esc="laura" class="hot">Laura · crédito aprobado (anuncio)</button>
+  <button data-esc="andres">Andrés · retoma</button>
+  <button data-esc="julian">Julián · "lo pienso"</button>
+  <button data-esc="camila">Camila · contado, una pregunta a la vez</button>
+  <button data-esc="gerente">Pide hablar con gerencia</button>
+  <button data-esc="libre">Cliente nuevo (escribe tú)</button>
+  <span class="note">Todo corre en el navegador con el mismo motor del servicio Node.</span>
+</div>
+
+<main>
+  <!-- EN VIVO -->
+  <section class="view on" id="v-vivo">
+    <div class="live">
+      <div>
+        <div class="phone" aria-label="WhatsApp del cliente">
+          <div class="ph-top"><div class="ph-av">LD</div><div><b>La Digital</b><small id="phSub">Cuenta de empresa · API oficial</small></div></div>
+          <div class="ph-msgs" id="phMsgs" aria-live="polite"></div>
+          <div class="chips" id="chips"></div>
+          <form class="ph-in" id="phForm"><input id="phInput" autocomplete="off" placeholder="Escribe como el cliente…" aria-label="Mensaje del cliente"><button aria-label="Enviar">➤</button></form>
+        </div>
+        <p class="muted" style="font-size:12.5px;margin:8px 4px 0">Este es el celular <b>del cliente</b>. Escribe libre o usa las respuestas rápidas.</p>
+      </div>
+
+      <div class="card cw" aria-label="Bandeja de Chatwoot">
+        <div class="cw-list" id="cwList"></div>
+        <div class="cw-main">
+          <div class="cw-head" id="cwHead"></div>
+          <div class="cw-msgs" id="cwMsgs"></div>
+          <div id="cwReply"></div>
+        </div>
+      </div>
+
+      <aside class="card pnl" aria-label="Panel del Copiloto">
+        <div class="h">PANEL COPILOTO <span class="sm">Dashboard App dentro de Chatwoot</span></div>
+        <div class="pn" id="panel"></div>
+      </aside>
+    </div>
+
+    <div class="log" id="log" aria-label="Registro técnico"><div class="l"><span class="t">registro técnico ·</span> aquí aparece lo que pasa por detrás: webhooks, agrupación, clasificación, Chatwoot, WhatsApp, Contoda, Meta.</div></div>
+  </section>
+
+  <!-- GERENCIA -->
+  <section class="view" id="v-gerencia">
+    <div class="ger">
+      <div class="phone" aria-label="WhatsApp de gerencia">
+        <div class="ph-top"><div class="ph-av">CP</div><div><b>Copiloto · Gerencia</b><small>Canal privado del dueño</small></div></div>
+        <div class="ph-msgs" id="gerMsgs"></div>
+        <form class="ph-in" id="gerForm"><input id="gerInput" autocomplete="off" placeholder="Escribe o simula una nota de voz…" aria-label="Mensaje de gerencia"><button aria-label="Enviar">➤</button></form>
+      </div>
+      <div>
+        <div class="card"><div class="h">QUÉ HACE ESTE CANAL</div>
+          <div class="prose">
+            <p><b>Informe diario</b> a las 7:00 p. m. (n8n): chats, ventas, conversión, calientes sin cerrar y origen por anuncio.</p>
+            <p><b>Escalación:</b> si un cliente pide gerencia, llega aquí con su ficha. Usted decide: lo atiende o lo deriva a la asesora.</p>
+            <p><b>Descuentos:</b> la asesora pide la excepción desde el panel; usted responde con texto o nota de voz ("sí, dale cien mil"). La IA transcribe y la asesora ve la decisión en el chat como nota privada.</p>
+            <p class="muted">Pruébelo: en "En vivo" use "Pedir descuento a gerencia" o el escenario "Pide hablar con gerencia".</p>
+          </div>
+          <div style="padding:0 15px 15px;display:flex;gap:8px;flex-wrap:wrap"><button class="pri" id="btnInforme">Enviar informe del día</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DASHBOARD -->
+  <section class="view" id="v-dashboard">
+    <div class="kpis" id="kpis"></div>
+    <div class="grid3" id="dashGrid"></div>
+    <div class="card" style="margin-top:12px"><div class="h">CONVERSACIONES DE ESTA SESIÓN <span class="sm">se llenan al probar los escenarios</span></div><div style="padding:0 15px 15px;overflow:auto"><table id="tbl"></table></div></div>
+  </section>
+
+  <!-- CÓMO FUNCIONA -->
+  <section class="view" id="v-como">
+    <div class="card"><div class="h">ARQUITECTURA <span class="sm">100% de la propiedad intelectual queda en La Digital</span></div>
+      <div class="arch">
+        <div><b>WhatsApp Cloud API</b>API oficial de Meta en coexistencia: el mismo número sigue en la app del celular.</div>
+        <div class="acc"><b>copiloto-core</b>Servicio Node propio: webhook, agrupación de mensajes, IA con reglas de respaldo, traspaso y ficha.</div>
+        <div><b>Chatwoot</b>Bandeja de las asesoras (código abierto, en su servidor). El panel Copiloto vive dentro.</div>
+        <div><b>n8n</b>Seguimientos programados (Tibio, Frío, crédito) e informe diario a gerencia.</div>
+        <div><b>Contoda + Meta</b>Catálogo en caché (precio, color, stock). Venta en caja → Conversions API.</div>
+      </div>
+      <div class="flowline">Cliente → WhatsApp → copiloto-core → (responde el bot <i>o</i> traspasa a la asesora en Chatwoot) → venta en caja → evento Purchase a Meta con el clic del anuncio.</div>
+    </div>
+    <div class="grid3" id="pilares"></div>
+  </section>
+</main>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

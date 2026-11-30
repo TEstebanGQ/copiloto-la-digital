@@ -1,0 +1,10 @@
+{
+  "name": "copiloto-la-digital",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js tecnico/copiloto-core/test/*.test.js"
+  },
+  "description": "Copiloto Comercial de La Digital: demo navegable y base técnica (WhatsApp Cloud API, Chatwoot, n8n)."
+}

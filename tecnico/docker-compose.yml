@@ -1,0 +1,99 @@
+# Stack del Copiloto Comercial de La Digital (todo en un servidor de La Digital).
+# Uso:
+#   cp .env.example .env   # y completar los valores
+#   docker compose up -d postgres redis
+#   docker compose run --rm chatwoot bundle exec rails db:chatwoot_prepare   # solo la primera vez
+#   docker compose up -d
+# Delante debe ir un proxy con HTTPS (Caddy, Nginx o Traefik): Meta solo envía webhooks a HTTPS.
+
+x-chatwoot: &chatwoot
+  image: chatwoot/chatwoot:latest   # fijar una versión probada antes de producción
+  env_file: .env
+  environment:
+    NODE_ENV: production
+    RAILS_ENV: production
+    INSTALLATION_ENV: docker
+  volumes:
+    - chatwoot_storage:/app/storage
+  depends_on: [postgres, redis]
+  restart: unless-stopped
+
+x-n8n: &n8n
+  image: docker.n8n.io/n8nio/n8n:latest   # fijar versión antes de producción
+  env_file: .env
+  environment:
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: n8n
+    DB_POSTGRESDB_USER: ${POSTGRES_USERNAME}
+    DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+    EXECUTIONS_MODE: queue            # modo cola: el principal recibe y los workers ejecutan
+    QUEUE_BULL_REDIS_HOST: redis
+    QUEUE_BULL_REDIS_PASSWORD: ${REDIS_PASSWORD}
+    N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+    GENERIC_TIMEZONE: America/Bogota
+    TZ: America/Bogota
+  volumes:
+    - n8n_data:/home/node/.n8n
+  depends_on: [postgres, redis]
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16      # Chatwoot usa la extensión pgvector
+    environment:
+      POSTGRES_USER: ${POSTGRES_USERNAME}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: chatwoot
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["sh", "-c", "redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  chatwoot:
+    <<: *chatwoot
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  chatwoot-sidekiq:
+    <<: *chatwoot
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+
+  n8n:
+    <<: *n8n
+    ports:
+      - "127.0.0.1:5678:5678"
+
+  n8n-worker:
+    <<: *n8n
+    command: worker
+    depends_on: [n8n]
+
+  copiloto-core:
+    build:
+      context: ..
+      dockerfile: tecnico/copiloto-core/Dockerfile
+    env_file: .env
+    environment:
+      CHATWOOT_URL: http://chatwoot:3000
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: [chatwoot]
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  chatwoot_storage:
+  n8n_data:

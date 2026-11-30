@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel Copiloto · La Digital</title>
+<style>
+  body{margin:0;font:14px/1.5 Inter,system-ui,sans-serif;color:#111110;background:#fff;padding:12px}
+  h1{font:900 14px Archivo,system-ui,sans-serif;margin:0 0 10px;letter-spacing:.02em}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0}
+  dt{color:#6a6a66}dd{margin:0;font-weight:500}
+  .box{border:1px solid #e2e1dc;border-radius:12px;padding:10px;margin-top:12px}
+  .box h2{font:800 12.5px system-ui,sans-serif;margin:0 0 6px}
+  .row{display:flex;gap:6px}
+  input,button{font:inherit;border:1px solid #e2e1dc;border-radius:10px;padding:7px 10px;min-height:36px}
+  input{flex:1;min-width:0}
+  button{background:#111110;color:#fff;border-color:#111110;cursor:pointer}
+  .muted{color:#6a6a66;font-size:12.5px}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:#efeee9;margin-right:4px}
+</style>
+</head>
+<body>
+<h1>COPILOTO · FICHA</h1>
+<div id="ficha" class="muted">Abra una conversación de WhatsApp para ver su ficha.</div>
+<div class="box"><h2>Descuento con gerencia</h2>
+  <div class="row"><input id="valor" type="number" step="10000" value="100000" aria-label="Valor del descuento"><button id="pedir">Pedir</button></div>
+  <div id="msg" class="muted" style="margin-top:6px">Llega al WhatsApp de gerencia; la respuesta aparece como nota privada.</div>
+</div>
+<script>
+  // Chatwoot envía el contexto de la conversación abierta por postMessage (Dashboard Apps).
+  const k = new URLSearchParams(location.search).get('k') || '';
+  const q = k ? '?k=' + encodeURIComponent(k) : '';
+  let conv = null, agente = '';
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  window.addEventListener('message', async (e) => {
+    let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    if (!d || d.event !== 'appContext') return;
+    conv = d.data?.conversation?.id; agente = d.data?.currentAgent?.name || '';
+    const r = await fetch('/api/ficha/' + conv + q);
+    if (!r.ok) { document.getElementById('ficha').textContent = 'Esta conversación aún no tiene ficha del bot.'; return; }
+    const f = await r.json();
+    document.getElementById('ficha').innerHTML = `<div style="margin-bottom:8px"><span class="tag">${esc(f.estado.etapa)}</span><span class="tag">${esc(f.estado.temperatura)}</span><span class="tag">${esc(f.estado.fase)}</span></div><dl>${f.filas.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`;
+  });
+  window.parent.postMessage('chatwoot-dashboard-app:fetch-info', '*');
+  document.getElementById('pedir').onclick = async () => {
+    if (!conv) return;
+    await fetch('/api/descuento' + q, { method: 'POST', body: JSON.stringify({ conversacion: conv, valor: Number(document.getElementById('valor').value), asesora: agente }) });
+    document.getElementById('msg').textContent = 'Solicitud enviada a gerencia.';
+  };
+</script>
+</body>
+</html>

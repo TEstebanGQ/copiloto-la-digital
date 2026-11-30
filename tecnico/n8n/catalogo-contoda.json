@@ -1,0 +1,123 @@
+{
+  "name": "Copiloto · Actualizar catálogo de Contoda",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "name": "Cada 30 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=REEMPLAZAR_POR_FUENTE_CONTODA",
+        "options": {}
+      },
+      "name": "Leer Contoda",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convertir lo que entregue Contoda (API, catálogo web o exportación) al formato del Copiloto.\n// Ajustar los nombres de campos cuando se conozca el formato real.\nconst items = $input.all().map(({ json: p }) => ({\n  id: p.codigo || p.sku,\n  modelo: p.nombre,\n  capacidad: p.capacidad,\n  estado: (p.estado || 'nuevo').toLowerCase(),\n  precio: Number(p.precio),\n  colores: String(p.colores || '').split(',').map((c) => c.trim()).filter(Boolean),\n  stock: { 'Cuarta Etapa': Number(p.stock_cuarta || 0), Cabecera: Number(p.stock_cabecera || 0) },\n}));\nreturn [{ json: { fuente: 'contoda', items } }];"
+      },
+      "name": "Normalizar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://copiloto-core:8080/api/catalogo",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "name": "Guardar caché",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Catálogo Contoda\nOrden: 1) API de Contoda si La Digital la tiene, 2) catálogo web, 3) exportación programada.\nSi la lectura falla, copiloto-core conserva la caché anterior y el bot sigue respondiendo.",
+        "height": 220,
+        "width": 380
+      },
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    }
+  ],
+  "connections": {
+    "Cada 30 min": {
+      "main": [
+        [
+          {
+            "node": "Leer Contoda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Contoda": {
+      "main": [
+        [
+          {
+            "node": "Normalizar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar": {
+      "main": [
+        [
+          {
+            "node": "Guardar caché",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Bogota"
+  },
+  "active": false
+}

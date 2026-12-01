@@ -240,3 +240,63 @@ export function eventoCompra(s, valor, ahora = Math.floor(Date.now() / 1000)) {
     }],
   };
 }
+
+// ---------- 6. Seguimiento por temperatura
+//   Tibio: plantilla a las 24 h y otra a los 3 días que ataca la objeción que dejó abierta.
+//   Frío (ya cotizó un equipo): plantilla a los 7 días.
+//   Caliente: si la asesora no responde en 2 h, alerta interna en la bandeja.
+//   Crédito (aprobado o en estudio) sin cerrar: recordatorio al cliente tras 24 h de silencio.
+// Devuelve el próximo paso y desde cuántas horas aplica. Quien llama decide desde qué momento cuenta.
+export function proximoSeguimiento(s, { enviados = 0, atendido = false, alertado = false } = {}) {
+  if (s.fase === 'RESUELTO') return null;
+  if (s.fase === 'BOT') {
+    if (s.temperatura === 'Tibio' && enviados === 0) return { tipo: 'tibio', horas: 24 };
+    if (s.temperatura === 'Tibio' && enviados === 1) return { tipo: 'tibio-objecion', horas: 72 };
+    if (s.temperatura === 'Frío' && s.d.producto && enviados === 0) return { tipo: 'frio', horas: 24 * 7 };
+    return null;
+  }
+  if (s.fase === 'TRASPASO' && !atendido && !alertado) return { tipo: 'alerta-asesora', horas: 2 };
+  if (/crédito/i.test(s.motivoTraspaso || '') && enviados === 0) return { tipo: 'credito', horas: 24 };
+  return null;
+}
+
+function objecion(s) {
+  if (s.d.pago === 'crédito' && !s.d.aprobado) return 'el pago, te ayudamos a sacar el crédito con Addi, Su+ Pay, Banco de Bogotá o Sistecrédito';
+  if (s.d.retoma === null) return 'el precio, también recibimos tu equipo actual como parte de pago';
+  return 'el precio, también lo puedes llevar a cuotas';
+}
+
+// Mensaje de cada paso. Fuera de la ventana de 24 h Meta solo deja escribir con plantillas aprobadas.
+export function mensajeSeguimiento(s, tipo) {
+  const n = (s.nombre && s.nombre !== 'Cliente' ? s.nombre.split(' ')[0] : '') || 'cliente'; // Meta no acepta parámetros vacíos
+  const hola = n === 'cliente' ? '¡Hola!' : `¡Hola ${n}!`;
+  const prod = [s.d.producto, s.d.capacidad].filter(Boolean).join(' ') || 'equipo';
+  if (tipo === 'tibio' || tipo === 'frio') return { plantilla: 'seguimiento_disponible', categoria: 'MARKETING', parametros: [n, prod], texto: `${hola} El ${prod} que viste sigue disponible. ¿Te lo aparto?` };
+  if (tipo === 'tibio-objecion') { const o = objecion(s); return { plantilla: 'seguimiento_objecion', categoria: 'MARKETING', parametros: [n, o], texto: `${hola} Sigo pendiente del ${prod}. Si lo que te frena es ${o}. ¿Te cuento cómo?` }; }
+  if (tipo === 'credito' && s.d.aprobado) {
+    const ent = s.d.entidad || 'la financiera';
+    const sede = s.sede || 'la tienda';
+    return { plantilla: 'credito_aprobado_recordatorio', categoria: 'UTILITY', parametros: [n, ent, prod, sede], texto: `${hola} Tu crédito con ${ent} sigue aprobado y el ${prod} te está esperando en ${sede}. ¿A qué hora te queda bien pasar?` };
+  }
+  if (tipo === 'credito') return { plantilla: 'credito_estudio_recordatorio', categoria: 'UTILITY', parametros: [n, prod], texto: `${hola} ¿Cómo vas con el estudio de crédito para el ${prod}? Si te falta algún documento, te ayudo por aquí.` };
+  if (tipo === 'alerta-asesora') return { nota: `⏰ ALERTA: ${s.nombre} (Caliente) lleva 2 h esperando respuesta de ${s.asesora || 'la asesora'}. Motivo: ${s.motivoTraspaso || '—'}.` };
+  return null;
+}
+
+// ---------- 7. Respuesta de gerencia (texto o nota de voz ya transcrita)
+// "Dale el 5%, pero que se lleve el forro" → { aprueba: true, condicion: 'que se lleve el forro' }
+// "sí #3" responde la solicitud número 3 cuando hay varias abiertas.
+export function decisionGerencia(texto) {
+  const t = norm(texto);
+  const ref = t.match(/(?:#|solicitud\s*|numero\s*)(\d+)/);
+  const rechaza = /^\s*no\b/.test(t) || /\b(no se puede|rechaz\w*|no aprueb\w*)\b/.test(t);
+  const aprueba = !rechaza && /\b(si|dale|aprob\w*|ok|listo|hagale|de una)\b/.test(t);
+  const cond = String(texto).match(/,?\s*pero\s+(.+?)[.!]*\s*$/i);
+  return {
+    aprueba, rechaza,
+    yo: /\b(yo|la atiendo|lo atiendo)\b/.test(t),
+    asesora: /\b(asesora|deriva\w*)\b/.test(t),
+    codigo: ref ? Number(ref[1]) : null,
+    condicion: aprueba && cond ? cond[1].trim() : null,
+  };
+}

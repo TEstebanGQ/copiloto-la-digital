@@ -1,7 +1,7 @@
 // Demo navegable del Copiloto Comercial de La Digital.
 // Usa el MISMO motor (../shared/motor.js) que el servicio copiloto-core.
 // Lo que en producción hacen Meta, Chatwoot, n8n y Contoda aquí se simula y se anota en el registro técnico.
-import { SEDES, CATALOGO, RETOMA, money, nuevaConversacion, turno, ficha, eventoCompra } from '../shared/motor.js';
+import { SEDES, CATALOGO, RETOMA, money, nuevaConversacion, turno, ficha, eventoCompra, proximoSeguimiento, mensajeSeguimiento, decisionGerencia } from '../shared/motor.js';
 import { ESCENARIOS, NOMBRES_LIBRES } from '../shared/escenarios.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -10,7 +10,7 @@ const hora = () => new Date().toLocaleTimeString('es-CO', { hour: '2-digit', min
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEBOUNCE_MS = 1300; // en producción ~3 s
 
-const app = { convs: [], sel: null, gerencia: [], pendientes: [], ventas: [], libres: 0, reproduciendo: false };
+const app = { convs: [], sel: null, gerencia: [], pendientes: [], ventas: [], libres: 0, reproduciendo: false, consecutivo: 0 };
 
 // ---------------- registro técnico
 function log(k, msg) {
@@ -24,7 +24,7 @@ function log(k, msg) {
 
 // ---------------- conversaciones
 function crearConv(datos) {
-  const c = { s: nuevaConversacion(datos), ph: [], cw: [], buffer: [], timer: null, espera: null, escribiendo: false, venta: null };
+  const c = { s: nuevaConversacion(datos), ph: [], cw: [], buffer: [], timer: null, espera: null, escribiendo: false, venta: null, seguimientos: 0, atendido: false, alertado: false };
   app.convs.unshift(c);
   app.sel = c;
   log('webhook', `Nuevo contacto ${c.s.nombre} · origen: ${c.s.origen}`);
@@ -40,6 +40,7 @@ function clienteEscribe(c, texto) {
   log('webhook', `POST /webhook/meta · messages · de ${c.s.telefono || c.s.nombre}: "${texto}"`);
   if (primero && c.s.ctwa_clid) log('webhook', `referral.ctwa_clid capturado y guardado en el contacto: ${c.s.ctwa_clid.slice(0, 18)}…`);
   log('chatwoot', `Mensaje entrante creado en la conversación #${c.s.id} (inbox WhatsApp)`);
+  c.seguimientos = 0; // si el cliente vuelve a escribir, la secuencia arranca de nuevo
   c.buffer.push(texto);
   clearTimeout(c.timer);
   if (!c.espera) { let res; c.espera = new Promise((r) => (res = r)); c.espera.res = res; }
@@ -80,7 +81,8 @@ function traspaso(c) {
   log('chatwoot', 'POST /messages {private:true} → ficha como nota privada');
   log('chatwoot', `POST /toggle_status {status:"open"} + POST /assignments {team: ${c.s.sede || 'sin sede'}}`);
   if (c.s.motivoTraspaso === 'Pidió hablar con gerencia') {
-    gerenciaMsg({ t: `⚠️ ${c.s.nombre} pidió hablar con gerencia.\nSede: ${c.s.sede || 'sin definir'}\nMensaje: "${c.cw.filter((m) => m.k === 'in').pop()?.t}"`, acts: [['La atiendo yo', () => escalacion(c, true)], ['Derivar a la asesora', () => escalacion(c, false)]] });
+    const codigo = ++app.consecutivo;
+    gerenciaMsg({ t: `⚠️ Solicitud #${codigo} · ${c.s.nombre} pidió hablar con gerencia.\nSede: ${c.s.sede || 'sin definir'}\nMensaje: "${c.cw.filter((m) => m.k === 'in').pop()?.t}"`, acts: [['La atiendo yo', () => escalacion(c, true)], ['Derivar a la asesora', () => escalacion(c, false)]] });
   }
 }
 
@@ -89,6 +91,7 @@ function asesoraResponde(c, texto, desdeApp = false) {
   const quien = nombreAsesora(c);
   c.s.fase = 'ASESORA';
   c.s.asesora = quien;
+  c.atendido = true;
   c.ph.push({ f: 'them', t: texto, h: hora(), who: `${quien} · La Digital` });
   c.cw.push({ k: 'out', t: texto, h: hora(), who: quien + (desdeApp ? ' (desde el celular)' : '') });
   if (desdeApp) {
@@ -129,14 +132,30 @@ function registrarVenta(c) {
   render();
 }
 
+const ETIQUETA_SEGUIMIENTO = {
+  tibio: 'Simular 24 h sin respuesta', 'tibio-objecion': 'Simular 3 días sin respuesta', frio: 'Simular 7 días sin respuesta',
+  'alerta-asesora': 'Simular 2 h sin respuesta de la asesora', credito: 'Simular 24 h sin cerrar el crédito',
+};
+// Próximo paso de seguimiento que se puede simular en esta conversación (mismas reglas que el servicio).
+function pasoSimulable(c) {
+  if (c.s.fase === 'BOT' && (c.s.pregunta !== null || !c.s.turnos)) return null; // solo cuando el cliente dejó de responder
+  return proximoSeguimiento(c.s, { enviados: c.seguimientos, atendido: c.atendido, alertado: c.alertado });
+}
 function seguimiento(c) {
-  const n = c.s.nombre.split(' ')[0];
-  const t = `¡Hola ${n}! Te escribo de La Digital 😊 El ${c.s.d.producto || 'equipo'} que viste sigue disponible en Cuarta Etapa. ¿Te lo aparto?`;
-  log('seguimiento', 'n8n (Schedule 24 h) → copiloto-core /api/seguimiento');
-  log('whatsapp', 'Fuera de la ventana de 24 h: se envía como PLANTILLA aprobada por Meta (seguimiento_disponible)');
-  c.ph.push({ f: 'them', t, h: hora() });
-  c.cw.push({ k: 'bot', t: t + '\n(plantilla · seguimiento automático)', h: hora() });
-  c.seguido = true;
+  const p = pasoSimulable(c); if (!p) return;
+  const m = mensajeSeguimiento(c.s, p.tipo);
+  log('seguimiento', `n8n (cada hora) → GET /api/seguimiento/pendientes → ${p.tipo} (${p.horas} h) → POST /api/seguimiento/${c.s.id}`);
+  if (p.tipo === 'alerta-asesora') {
+    c.alertado = true;
+    c.cw.push({ k: 'note', t: m.nota, h: hora() });
+    log('chatwoot', 'Nota privada + etiqueta "sin-respuesta": la ve todo el equipo de la sede');
+  } else {
+    c.seguimientos++;
+    c.ph.push({ f: 'them', t: m.texto, h: hora() });
+    c.cw.push({ k: 'bot', t: `${m.texto}\n(plantilla ${m.plantilla} · seguimiento automático)`, h: hora() });
+    log('whatsapp', `Fuera de la ventana de 24 h: se envía como PLANTILLA aprobada por Meta (${m.plantilla}, ${m.categoria})`);
+    if (p.tipo === 'credito') c.cw.push({ k: 'sys', t: `Recordatorio de crédito enviado. Si responde, le llega a ${nombreAsesora(c)}.` });
+  }
   render();
 }
 
@@ -155,22 +174,23 @@ function escalacion(c, yo) {
 }
 function pedirDescuento(c, valor) {
   const id = Math.random().toString(36).slice(2, 7);
-  const p = { id, c, valor, abierto: true };
+  const p = { id, codigo: ++app.consecutivo, c, valor, abierto: true };
   app.pendientes.push(p);
   c.cw.push({ k: 'sys', t: `${nombreAsesora(c)} pidió a gerencia un descuento de ${money(valor)}.` });
-  gerenciaMsg({ t: `💸 Descuento solicitado por ${nombreAsesora(c)}\nCliente: ${c.s.nombre}\nEquipo: ${[c.s.d.producto, c.s.d.capacidad].filter(Boolean).join(' ') || '—'}\nPide: ${money(valor)}`, acts: [['Aprobar', () => decidir(p, true, 'texto')], ['Rechazar', () => decidir(p, false, 'texto')], ['🎤 Nota de voz', () => decidir(p, true, 'voz')]], pid: id });
+  gerenciaMsg({ t: `💸 Solicitud #${p.codigo} · descuento pedido por ${nombreAsesora(c)}\nCliente: ${c.s.nombre}\nEquipo: ${[c.s.d.producto, c.s.d.capacidad].filter(Boolean).join(' ') || '—'}\nPide: ${money(valor)}`, acts: [['Aprobar', () => decidir(p, true, 'texto')], ['Rechazar', () => decidir(p, false, 'texto')], ['🎤 Nota de voz', () => decidir(p, true, 'voz')]], pid: id });
   render();
 }
 function decidir(p, ok, via, textoLibre) {
   if (!p.abierto) return;
   p.abierto = false;
-  const transcrito = textoLibre || (via === 'voz' ? 'Sí, dale los cien mil, pero que lo cierre hoy.' : ok ? 'Aprobado' : 'No, ese precio no se puede');
-  if (via === 'voz') { app.gerencia.push({ f: 'me', t: '🎤 Nota de voz · 0:04', h: hora() }); log('llm', `Nota de voz transcrita: "${transcrito}" → {aprobado: true, monto: ${p.valor}}`); }
+  const transcrito = textoLibre || (via === 'voz' ? 'Dale los cien mil, pero que se lleve el forro.' : ok ? 'Aprobado' : 'No, ese precio no se puede');
+  const condicion = ok ? decisionGerencia(transcrito).condicion : null;
+  if (via === 'voz') { app.gerencia.push({ f: 'me', t: '🎤 Nota de voz · 0:04', h: hora() }); log('llm', `Nota de voz transcrita: "${transcrito}" → ${JSON.stringify({ solicitud: p.codigo, aprobado: ok, monto: p.valor, condicion })}`); }
   else app.gerencia.push({ f: 'me', t: transcrito, h: hora() });
   if (ok) p.c.descuento = p.valor;
-  p.c.cw.push({ k: 'note', t: `Gerencia ${ok ? 'APROBÓ' : 'no aprobó'} el descuento de ${money(p.valor)}${via === 'voz' ? ' (nota de voz: "' + transcrito + '")' : ''}.`, h: hora() });
-  app.gerencia.push({ t: `Listo ✅ Le aviso a ${nombreAsesora(p.c)}: descuento ${ok ? 'aprobado' : 'no aprobado'} para ${p.c.s.nombre}.`, h: hora() });
-  log('gerencia', `Descuento ${ok ? 'aprobado' : 'rechazado'} → nota privada en la conversación de ${p.c.s.nombre}`);
+  p.c.cw.push({ k: 'note', t: `Gerencia ${ok ? 'APROBÓ' : 'no aprobó'} el descuento de ${money(p.valor)}${condicion ? `. Condición: ${condicion}` : ''}${via === 'voz' ? ' (nota de voz: "' + transcrito + '")' : ''}.`, h: hora() });
+  app.gerencia.push({ t: `Listo ✅ Le aviso a ${nombreAsesora(p.c)}: descuento ${ok ? 'aprobado' : 'no aprobado'} para ${p.c.s.nombre}${condicion ? `, con la condición: ${condicion}` : ''}.`, h: hora() });
+  log('gerencia', `Solicitud #${p.codigo}: descuento ${ok ? 'aprobado' : 'rechazado'} → nota privada en la conversación de ${p.c.s.nombre}`);
   render();
 }
 function informe() {
@@ -216,12 +236,17 @@ function renderCW() {
   $('#cwMsgs').scrollTop = 1e6;
   const q = nombreAsesora(c);
   if (c.s.fase === 'BOT') {
-    $('#cwReply').innerHTML = `<div class="lock">🤖 El bot está atendiendo. Pasa sola a la asesora en la Etapa de Compra, con crédito, retoma o si el cliente lo pide.<div class="row" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${c.s.temperatura !== 'Caliente' && c.s.pregunta === null && c.s.etapa === 'Decisión' && !c.seguido ? '<button data-act="seguir">Simular 24 h después (seguimiento n8n)</button>' : ''}<button data-act="coex">${esc(q)} responde desde su celular (coexistencia)</button></div></div>`;
+    $('#cwReply').innerHTML = `<div class="lock">🤖 El bot está atendiendo. Pasa sola a la asesora en la Etapa de Compra, con crédito, retoma o si el cliente lo pide.<div class="row" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${botonSeguimiento(c)}<button data-act="coex">${esc(q)} responde desde su celular (coexistencia)</button></div></div>`;
   } else if (c.s.fase === 'RESUELTO') {
     $('#cwReply').innerHTML = `<div class="lock">✅ Venta registrada por ${money(c.venta)}${c.s.ctwa_clid ? ' y enviada a Meta como compra del anuncio.' : '.'}</div>`;
   } else {
-    $('#cwReply').innerHTML = `<form class="cw-reply" id="agForm"><label class="muted" style="font-size:12.5px" for="agTxt">Responder como <b>${esc(q)}</b> (sugerencia del Copiloto, edítala si quieres)</label><textarea id="agTxt">${esc(c.borrador ?? sugerencia(c))}</textarea><div class="row"><button class="pri">Enviar como ${esc(q)}</button><button type="button" data-act="venta">Registrar venta en caja</button></div></form>`;
+    $('#cwReply').innerHTML = `<form class="cw-reply" id="agForm"><label class="muted" style="font-size:12.5px" for="agTxt">Responder como <b>${esc(q)}</b> (sugerencia del Copiloto, edítala si quieres)</label><textarea id="agTxt">${esc(c.borrador ?? sugerencia(c))}</textarea><div class="row"><button class="pri">Enviar como ${esc(q)}</button><button type="button" data-act="venta">Registrar venta en caja</button>${botonSeguimiento(c, 'type="button" ')}</div></form>`;
   }
+}
+
+function botonSeguimiento(c, attr = '') {
+  const p = pasoSimulable(c);
+  return p ? `<button ${attr}data-act="seguir">${esc(ETIQUETA_SEGUIMIENTO[p.tipo])}</button>` : '';
 }
 
 function renderPanel() {
@@ -276,7 +301,7 @@ const PILARES = [
   ['2. CRM + API oficial', 'Chatwoot (código abierto, en su servidor) con WhatsApp Cloud API en coexistencia: mismo número, historial de 6 meses.', 'Bandeja del centro + botón de coexistencia.'],
   ['3. Contoda', 'Precio, color y stock en caché: API si existe, si no el catálogo web o una exportación programada.', 'Tabla "Inventario Contoda" del panel.'],
   ['4. Pregunta a pregunta', 'Una pregunta por mensaje, tono cálido. Etapas Cotización, Decisión y Compra; en Compra pasa a la asesora con ficha.', 'Escenario Camila.'],
-  ['5. Seguimiento', 'Caliente, Tibio y Frío según la etapa. n8n envía recordatorios con plantillas aprobadas.', 'Escenario Julián + "Simular 24 h después".'],
+  ['5. Seguimiento', 'Tibio: plantilla a las 24 h y a los 3 días. Frío: a los 7 días. Caliente: alerta si la asesora no responde en 2 h. Crédito sin cerrar: recordatorio a las 24 h.', 'Julián + "Simular 24 h" y "3 días"; Laura + "2 h sin respuesta" y "24 h sin cerrar el crédito".'],
   ['6. Atribución', 'Se guarda el ctwa_clid del anuncio y la venta en caja vuelve a Meta como Purchase.', 'Escenario Laura + "Registrar venta en caja".'],
   ['7. Asistente gerencial', 'WhatsApp privado del dueño: informe diario, escalaciones y descuentos por texto o nota de voz.', 'Pestaña Gerencia.'],
 ];
@@ -352,13 +377,21 @@ $('#gerForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const t = $('#gerInput').value.trim(); if (!t) return;
   $('#gerInput').value = '';
-  const p = [...app.pendientes].reverse().find((x) => x.abierto);
-  if (p && /\b(si|sí|dale|aprob|ok|listo|no)\b/i.test(t)) {
-    const ok = !/^\s*no\b/i.test(t);
+  const abiertas = app.pendientes.filter((x) => x.abierto);
+  const d = decisionGerencia(t);
+  const p = d.codigo ? abiertas.find((x) => x.codigo === d.codigo) : abiertas.length === 1 ? abiertas[0] : null;
+  if (!abiertas.length || (!d.aprueba && !d.rechaza)) {
+    app.gerencia.push({ f: 'me', t, h: hora() });
+    app.gerencia.push({ t: abiertas.length ? `¿Aprueba el descuento? Responda sí o no${abiertas.length > 1 ? ' con el número, por ejemplo "sí #' + abiertas[0].codigo + '"' : ''}.` : 'Anotado 👍 No hay solicitudes pendientes en este momento.', h: hora() });
+  } else if (!p) {
+    app.gerencia.push({ f: 'me', t, h: hora() });
+    app.gerencia.push({ t: `Tengo ${abiertas.length} solicitudes abiertas:\n${abiertas.map((x) => `#${x.codigo} · ${money(x.valor)} para ${x.c.s.nombre}`).join('\n')}\n¿A cuál responde? Por ejemplo: "sí #${abiertas[0].codigo}".`, h: hora() });
+    log('gerencia', 'Varias solicitudes abiertas y la respuesta no dice cuál: se le pregunta a gerencia en vez de adivinar');
+  } else {
     const m = app.gerencia.find((x) => x.pid === p.id); if (m) { m.usado = true; delete m.acts; }
-    decidir(p, ok, 'texto', t);
-    log('llm', `Texto de gerencia interpretado: "${t}" → {aprobado: ${ok}}`);
-  } else { app.gerencia.push({ f: 'me', t, h: hora() }); app.gerencia.push({ t: 'Anotado 👍 No hay solicitudes pendientes en este momento.', h: hora() }); }
+    decidir(p, d.aprueba, 'texto', t);
+    log('llm', `Texto de gerencia interpretado: "${t}" → ${JSON.stringify({ solicitud: p.codigo, aprobado: d.aprueba, condicion: d.condicion })}`);
+  }
   renderGerencia();
 });
 $('#btnInforme').addEventListener('click', informe);

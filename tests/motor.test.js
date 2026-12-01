@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clasificar, nuevaConversacion, turno, ficha, eventoCompra } from '../shared/motor.js';
+import { clasificar, nuevaConversacion, turno, ficha, eventoCompra, proximoSeguimiento, mensajeSeguimiento, decisionGerencia } from '../shared/motor.js';
 
 const charla = (msgs, datos) => {
   let s = nuevaConversacion(datos); const out = [];
@@ -76,4 +76,25 @@ test('retoma: "Sí, mi iPhone 13" y responder el modelo no cambia el equipo que 
   s2 = turno(s2, 'iPhone 14').estado;
   assert.equal(s2.d.retoma.modelo, 'iPhone 14');
   assert.equal(s2.d.producto, 'iPhone 16');
+});
+
+test('seguimiento: cada temperatura tiene su paso y su plantilla', () => {
+  const tibio = charla(['iPhone 16', 'nuevo', '128', 'lo pienso']).s;
+  assert.deepEqual(proximoSeguimiento(tibio), { tipo: 'tibio', horas: 24 });
+  assert.deepEqual(proximoSeguimiento(tibio, { enviados: 1 }), { tipo: 'tibio-objecion', horas: 72 });
+  assert.equal(proximoSeguimiento(tibio, { enviados: 2 }), null);
+  const credito = charla(['me aprobaron con Addi para el iPhone 16'], { nombre: 'Laura Rincón', sede: 'Cabecera' }).s;
+  assert.equal(proximoSeguimiento(credito).tipo, 'alerta-asesora');
+  assert.equal(proximoSeguimiento(credito, { alertado: true }).tipo, 'credito');
+  const m = mensajeSeguimiento(credito, 'credito');
+  assert.equal(m.plantilla, 'credito_aprobado_recordatorio');
+  assert.match(m.texto, /Laura.*Addi.*Cabecera/);
+  assert.equal(proximoSeguimiento({ ...credito, fase: 'RESUELTO' }), null);
+});
+
+test('gerencia: entiende aprobación, rechazo, número de solicitud y condición', () => {
+  assert.deepEqual(decisionGerencia('Dale el 5%, pero que se lleve el forro'), { aprueba: true, rechaza: false, yo: false, asesora: false, codigo: null, condicion: 'que se lleve el forro' });
+  assert.equal(decisionGerencia('No, ese precio no se puede').rechaza, true);
+  assert.equal(decisionGerencia('sí #3').codigo, 3);
+  assert.equal(decisionGerencia('yo la atiendo').yo, true);
 });

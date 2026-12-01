@@ -45,10 +45,10 @@ Este es un orden sugerido para mostrarla:
 |---|---|---|
 | 1 | **Camila · contado** | Una sola pregunta por mensaje: equipo → nuevo o exhibición → capacidad → precio y forma de pago → retoma → sede. Al final pasa a Sofía con la **ficha** como nota privada, y **el bot deja de escribir**. |
 | 2 | **Andrés · retoma** | Manda dos mensajes seguidos y recibe **una sola respuesta**. Se le piden el modelo y la batería, se le da el rango de retoma y pasa a Ana para el avalúo. |
-| 3 | **Laura · crédito aprobado** | Llega desde un **anuncio** y se guarda el clic (`ctwa_clid`). Le aprobaron con Addi, así que pasa directo a la asesora. Luego toca **"Registrar venta en caja"**: en el registro aparece el evento **Purchase** que se envía a Meta. |
-| 4 | **Julián · "lo pienso"** | Queda **Tibio**. Toca **"Simular 24 h después"**: llega el seguimiento automático con una plantilla aprobada. |
+| 3 | **Laura · crédito aprobado** | Llega desde un **anuncio** y se guarda el clic (`ctwa_clid`). Le aprobaron con Addi, así que pasa directo a la asesora. Toca **"Simular 2 h sin respuesta de la asesora"** (alerta interna) y **"Simular 24 h sin cerrar el crédito"** (recordatorio al cliente). Luego **"Registrar venta en caja"**: en el registro aparece el evento **Purchase** que se envía a Meta. |
+| 4 | **Julián · "lo pienso"** | Queda **Tibio**. Toca **"Simular 24 h sin respuesta"** y luego **"Simular 3 días sin respuesta"**: llegan dos plantillas aprobadas; la segunda ataca la objeción que quedó abierta. |
 | 5 | **Pide hablar con gerencia** | Abre la pestaña **Gerencia**: llega la escalación con dos botones, "La atiendo yo" y "Derivar a la asesora". |
-| 6 | Panel → **Pedir descuento** | Gerencia lo aprueba con una **nota de voz** y la decisión vuelve a la asesora como nota privada. |
+| 6 | Panel → **Pedir descuento** | Gerencia lo aprueba con una **nota de voz** ("Dale los cien mil, pero que se lleve el forro") y la decisión vuelve a la asesora como nota privada, **con la condición**. Si hay varias solicitudes abiertas, cada una lleva número y gerencia responde "sí #2". |
 
 En la bandeja también está el botón **"Ana responde desde su celular"**. Muestra la coexistencia: si la asesora contesta desde la app, el bot se pausa en ese chat.
 
@@ -103,9 +103,11 @@ sequenceDiagram
 
 | Temperatura | Cuándo | Seguimiento |
 |---|---|---|
-| 🔴 Caliente | Etapa de Compra o crédito aprobado | La asesora lo atiende ya |
-| 🟠 Tibio | Etapa de Decisión (ya vio precio) | Plantilla a las 24 h |
-| 🔵 Frío | Etapa de Cotización | Plantilla a los 7 días |
+| 🔴 Caliente | Etapa de Compra o crédito aprobado | La asesora lo atiende ya. Si no responde en 2 h, alerta interna. Si es crédito y pasan 24 h sin cerrar, recordatorio al cliente |
+| 🟠 Tibio | Etapa de Decisión (ya vio precio) | Plantilla a las 24 h y otra a los 3 días con la objeción abierta |
+| 🔵 Frío | Etapa de Cotización (ya preguntó por un equipo) | Plantilla a los 7 días |
+
+Los tiempos cuentan desde el último mensaje del cliente o de la asesora. Si el cliente vuelve a escribir, la secuencia arranca de nuevo. Las reglas están en `proximoSeguimiento()` del motor, así que la demo y el servicio hacen lo mismo.
 
 ---
 
@@ -131,7 +133,7 @@ sequenceDiagram
 | 2. CRM + API oficial | Chatwoot con WhatsApp Cloud API en coexistencia, con un equipo por sede. | `tecnico/docker-compose.yml` · `src/chatwoot.js` |
 | 3. Contoda | API → catálogo web → exportación, siempre hacia una caché que n8n refresca cada 30 min. | `src/contoda.js` · `n8n/catalogo-contoda.json` |
 | 4. Pregunta a pregunta | Una pregunta por mensaje y etapas Cotización → Decisión → Compra, con traspaso y ficha. | `turno()` · `ficha()` |
-| 5. Seguimiento | Caliente, Tibio y Frío, con secuencias en n8n y plantillas aprobadas. | `pendientesSeguimiento()` · `n8n/seguimiento.json` |
+| 5. Seguimiento | Caliente, Tibio y Frío, más créditos sin cerrar, con secuencias en n8n y plantillas aprobadas. | `proximoSeguimiento()` · `pendientesSeguimiento()` · `n8n/seguimiento.json` |
 | 6. Atribución | `ctwa_clid` del anuncio → venta en caja → Purchase por la Conversions API. | `src/meta-capi.js` |
 | 7. Asistente gerencial | WhatsApp privado del dueño: informe diario, escalaciones y descuentos por texto o voz. | `mensajeGerencia()` · `n8n/informe-diario.json` |
 
@@ -182,7 +184,11 @@ Una sola pregunta por mensaje, con saludo por nombre y tono colombiano. Los mens
 <details>
 <summary><b>5. Seguimiento inteligente</b></summary>
 
-La temperatura sale de la etapa (ver la tabla de arriba). n8n revisa cada hora y envía plantillas aprobadas a los Tibios (24 h) y Fríos (7 días). El seguimiento de los Calientes lo hace la asesora.
+La temperatura sale de la etapa (ver la tabla de arriba). n8n revisa cada hora y copiloto-core decide qué toca:
+- **Tibios:** plantilla a las 24 h y otra a los 3 días que resuelve la objeción abierta (crédito, retoma o precio).
+- **Fríos** que ya preguntaron por un equipo: plantilla a los 7 días.
+- **Calientes:** si la asesora no responde en 2 h, alerta interna en la bandeja.
+- **Créditos** aprobados o en estudio: recordatorio al cliente tras 24 h sin cerrar. Es el caso del crédito aprobado que no vuelve por el equipo.
 </details>
 
 <details>
@@ -197,7 +203,8 @@ El primer mensaje que llega desde un anuncio trae el `ctwa_clid`, que se guarda 
 Es un WhatsApp privado del dueño con tres funciones:
 - informe diario a las 7:00 p. m.;
 - escalaciones ("yo" / "asesora");
-- aprobación de descuentos por texto o nota de voz, que llega como nota privada a la asesora en el chat del cliente.
+- aprobación de descuentos por texto o nota de voz, que llega como nota privada a la asesora en el chat del cliente, con la condición que ponga gerencia ("pero que se lleve el forro");
+- cada solicitud lleva un número: si hay varias abiertas, gerencia responde "sí #2" y, si no dice cuál, se le pregunta en vez de adivinar.
 </details>
 
 <details>
@@ -237,10 +244,10 @@ copiloto-la-digital/
 │   ├── .env.example         Variables de entorno (sin valores reales)
 │   ├── copiloto-core/       Servicio Node 20+, sin dependencias externas
 │   │   ├── src/             webhooks, Agent Bot, panel, IA, Contoda, Meta
-│   │   └── test/            11 pruebas en modo de prueba (DRY_RUN)
+│   │   └── test/            16 pruebas en modo de prueba (DRY_RUN)
 │   ├── n8n/                 Flujos: seguimiento, informe diario, catálogo Contoda
 │   └── README.md            Guía de instalación paso a paso
-└── tests/                   9 pruebas del motor
+└── tests/                   11 pruebas del motor
 ```
 
 ---
@@ -257,7 +264,7 @@ python -m http.server 8000      # o: npx serve .
 **Las pruebas.** Requieren Node 20 o superior y no hay que instalar nada:
 
 ```bash
-npm test        # 20 pruebas: 9 del motor + 11 del servicio
+npm test        # 27 pruebas: 11 del motor + 16 del servicio
 ```
 
 **El servicio en modo de prueba.** Arranca sin credenciales y no envía nada a Meta ni a Chatwoot:
@@ -275,9 +282,9 @@ npm start                        # http://localhost:8080/health
 
 | ✅ Probado | ⏳ Falta validar con las cuentas reales de La Digital |
 |---|---|
-| Motor: una pregunta por mensaje, etapas, temperatura, traspasos, retoma y crédito (9 pruebas). | Que el número sea **elegible para coexistencia**: Meta lo revisa al registrarlo. Plan B: un número nuevo solo para el bot. |
-| Servicio: firma y verificación del webhook de Meta, `ctwa_clid` → Purchase, traspaso con ficha, equipo y estado, bot callado tras el traspaso, agrupación de mensajes, pausa por coexistencia, gerencia y seguimientos (11 pruebas). | El reenvío del webhook de Meta al inbox de Chatwoot, y cómo muestra Chatwoot los ecos de coexistencia en la versión instalada. |
-| Demo en Chrome, en escritorio y en celular. | El formato de plantillas de Chatwoot y la aprobación en Meta de `seguimiento_disponible` y `aviso_gerencia`. |
+| Motor: una pregunta por mensaje, etapas, temperatura, traspasos, retoma, crédito, reglas de seguimiento y respuestas de gerencia (11 pruebas). | Que el número sea **elegible para coexistencia**: Meta lo revisa al registrarlo. Plan B: un número nuevo solo para el bot. |
+| Servicio: firma y verificación del webhook de Meta, `ctwa_clid` → Purchase, traspaso con ficha, equipo y estado, bot callado tras el traspaso, agrupación de mensajes, pausa por coexistencia, gerencia con varias solicitudes, seguimientos Tibio, Frío, Caliente y de crédito, informe del día y firma sin secreto (16 pruebas). | El reenvío del webhook de Meta al inbox de Chatwoot, y cómo muestra Chatwoot los ecos de coexistencia en la versión instalada. |
+| Demo en Chrome, en escritorio y en celular. | El formato de plantillas de Chatwoot y la aprobación en Meta de las plantillas (`seguimiento_disponible`, `seguimiento_objecion`, `credito_aprobado_recordatorio`, `credito_estudio_recordatorio`, `aviso_gerencia`). |
 | Sintaxis de `docker compose` validada. | El acceso real a Contoda y el proveedor de voz a texto para las notas de voz. |
 | | Levantar el stack completo en un servidor con HTTPS. |
 
@@ -289,6 +296,7 @@ npm start                        # http://localhost:8080/health
 - **Webhooks:**
   - los de Meta se validan con `X-Hub-Signature-256`;
   - los endpoints internos (n8n, panel, Agent Bot) piden `INTERNAL_API_TOKEN`;
+  - si falta `META_APP_SECRET` o `INTERNAL_API_TOKEN` fuera del modo de prueba, el servicio rechaza las llamadas en vez de quedar abierto;
   - en el registro técnico los tokens se ocultan.
 - **Política de Meta:** desde el 15 de enero de 2026 no se permiten chatbots de IA de propósito general en WhatsApp. Este asistente solo habla del negocio (equipos, precios, crédito, retomas, sedes), y lo que no sabe lo pasa a una persona.
 - **Propiedad:** el código, los flujos y los datos quedan a nombre de La Digital, en su GitHub, su servidor y sus cuentas de Meta.

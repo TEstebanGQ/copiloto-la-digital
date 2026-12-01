@@ -16,8 +16,8 @@ export const chatwoot = {
   atributos: (conv, custom_attributes) => post(`${base()}/${conv}/custom_attributes`, { custom_attributes }, token()),
   // Plantilla aprobada por Meta, enviada a través de Chatwoot para que quede en el historial.
   // (Formato template_params de Chatwoot para WhatsApp: validar con la versión instalada.)
-  plantilla: (conv, nombre, parametros, texto) => post(`${base()}/${conv}/messages`, {
+  plantilla: (conv, nombre, parametros, texto, categoria = 'MARKETING') => post(`${base()}/${conv}/messages`, {
     content: texto, message_type: 'outgoing',
-    template_params: { name: nombre, category: 'MARKETING', language: 'es_CO', processed_params: Object.fromEntries(parametros.map((p, i) => [String(i + 1), p])) },
+    template_params: { name: nombre, category: categoria, language: 'es_CO', processed_params: Object.fromEntries(parametros.map((p, i) => [String(i + 1), p])) },
   }),
 };

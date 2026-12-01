@@ -15,7 +15,8 @@ const enviar = (res, codigo, cuerpo, tipo = 'application/json') => {
 };
 const leer = (req) => new Promise((ok, mal) => { const t = []; req.on('data', (c) => t.push(c)); req.on('end', () => ok(Buffer.concat(t))); req.on('error', mal); });
 // Endpoints internos (n8n, panel): Authorization: Bearer <INTERNAL_API_TOKEN>
-const autorizado = (req, url) => !config.internoToken || req.headers.authorization === `Bearer ${config.internoToken}` || url.searchParams.get('k') === config.internoToken;
+// Sin INTERNAL_API_TOKEN solo se permite en modo de prueba; en producción se rechaza todo.
+const autorizado = (req, url) => (!config.internoToken ? DRY_RUN : req.headers.authorization === `Bearer ${config.internoToken}` || url.searchParams.get('k') === config.internoToken);
 
 export const servidor = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -30,7 +31,7 @@ export const servidor = http.createServer(async (req, res) => {
     }
     if (ruta === 'POST /webhook/meta') {
       const crudo = await leer(req);
-      if (!firmaValida(crudo, req.headers['x-hub-signature-256'], config.metaAppSecret)) return enviar(res, 401, { error: 'firma inválida' });
+      if (!firmaValida(crudo, req.headers['x-hub-signature-256'], config.metaAppSecret, { permitirSinSecreto: DRY_RUN })) return enviar(res, 401, { error: 'firma inválida' });
       enviar(res, 200, { ok: true }); // Meta exige respuesta rápida; se procesa después
       return app.webhookMeta(JSON.parse(crudo.toString() || '{}'), crudo, req.headers).catch((e) => console.error('[meta]', e));
     }
@@ -65,5 +66,6 @@ export const servidor = http.createServer(async (req, res) => {
 });
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
+  if (!DRY_RUN && (!config.metaAppSecret || !config.internoToken)) console.warn('⚠️ Falta META_APP_SECRET o INTERNAL_API_TOKEN: se rechazarán los webhooks y las llamadas internas.');
   servidor.listen(config.puerto, () => console.log(`copiloto-core en :${config.puerto}${DRY_RUN ? ' (modo de prueba: no envía nada a Meta ni a Chatwoot)' : ''}`));
 }

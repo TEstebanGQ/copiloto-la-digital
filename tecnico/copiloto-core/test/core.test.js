@@ -108,22 +108,92 @@ test('gerencia: escalación y aprobación de descuento por WhatsApp', async () =
   assert.ok(bandeja.some((x) => x.cuerpo?.private === true && x.cuerpo.content.includes('APROBÓ')));
 });
 
-test('seguimiento: un Tibio sin respuesta por 24 h queda en la lista de n8n y sale con plantilla', async () => {
+const H = 3600e3;
+const plantillas = () => bandeja.filter((x) => x.cuerpo?.template_params).map((x) => x.cuerpo.template_params);
+
+test('seguimiento Tibio: plantilla a las 24 h, otra a los 3 días con la objeción, y nada más', async () => {
   await charla(16, ['hola cuánto vale el iPhone 15', 'de contado', 'lo pienso']);
-  assert.equal(app.pendientesSeguimiento().length, 0);
-  const lista = app.pendientesSeguimiento(Date.now() + 25 * 3600e3);
-  assert.equal(lista[0].id, '16');
+  const t0 = Date.now();
+  assert.equal(app.pendientesSeguimiento(t0).length, 0);
+  assert.deepEqual(app.pendientesSeguimiento(t0 + 25 * H).map((x) => [x.id, x.tipo]), [['16', 'tibio']]);
   bandeja.length = 0;
-  await app.enviarSeguimiento('16');
-  assert.equal(bandeja[0].cuerpo.template_params.name, 'seguimiento_disponible');
+  await app.enviarSeguimiento('16', t0 + 25 * H);
+  assert.equal(plantillas()[0].name, 'seguimiento_disponible');
+  assert.equal(app.pendientesSeguimiento(t0 + 48 * H).length, 0, 'el segundo espera hasta el día 3');
+  await app.enviarSeguimiento('16', t0 + 73 * H);
+  assert.equal(plantillas()[1].name, 'seguimiento_objecion');
+  assert.equal(app.pendientesSeguimiento(t0 + 30 * 24 * H).length, 0, 'después de dos recordatorios no se insiste');
 });
 
-test('el informe diario cuenta chats, ventas y conversión', async () => {
+test('seguimiento Frío: si ya cotizó un equipo, plantilla a los 7 días (no antes)', async () => {
+  await charla(18, ['busco un iPhone 16', 'lo pienso']);
+  const s = store.conv.get(18).estado;
+  assert.equal(s.temperatura, 'Frío');
+  const t0 = Date.now();
+  assert.equal(app.pendientesSeguimiento(t0 + 6 * 24 * H).length, 0);
+  assert.equal(app.pendientesSeguimiento(t0 + 7 * 24 * H + H)[0].tipo, 'frio');
+  bandeja.length = 0;
+  await app.enviarSeguimiento('18', t0 + 7 * 24 * H + H);
+  assert.equal(plantillas()[0].name, 'seguimiento_disponible');
+});
+
+test('seguimiento Caliente: alerta interna si la asesora no responde en 2 h', async () => {
+  await charla(19, ['Ya me aprobaron con Addi el iPhone 16, paso por Cabecera']);
+  const t0 = Date.now();
+  assert.equal(app.pendientesSeguimiento(t0 + H).length, 0);
+  assert.equal(app.pendientesSeguimiento(t0 + 2 * H + 60e3)[0].tipo, 'alerta-asesora');
+  bandeja.length = 0;
+  await app.enviarSeguimiento('19', t0 + 2 * H + 60e3);
+  assert.ok(bandeja.some((x) => x.cuerpo?.private === true && x.cuerpo.content.includes('ALERTA')));
+  assert.equal(bandeja.filter((x) => x.cuerpo?.private === false).length, 0, 'la alerta no le escribe al cliente');
+});
+
+test('si la asesora ya respondió no hay alerta, y el crédito sin cerrar recibe recordatorio a las 24 h', async () => {
+  await charla(20, ['Ya me aprobaron con Addi el iPhone 16, paso por Cabecera']);
+  app.webhookChatwoot({ event: 'message_created', message_type: 'outgoing', content: 'Hola, soy Sofía', conversation: { id: 20, status: 'open' }, sender: { type: 'user', name: 'Sofía' } });
+  const t0 = Date.now();
+  assert.equal(store.conv.get(20).estado.fase, 'ASESORA');
+  assert.equal(app.pendientesSeguimiento(t0 + 3 * H).length, 0);
+  bandeja.length = 0;
+  await app.enviarSeguimiento('20', t0 + 25 * H);
+  const p = plantillas()[0];
+  assert.equal(p.name, 'credito_aprobado_recordatorio');
+  assert.equal(p.category, 'UTILITY');
+  assert.equal(p.processed_params['2'], 'Addi');
+});
+
+test('el informe diario cuenta chats, ventas y conversión de hoy', async () => {
   await charla(17, ['quiero el iphone 16', 'nuevo', '128', 'de contado', 'no', 'Cabecera']);
   app.registrarVenta({ conversacion: '17', valor: 3100000 });
   const r = await (await fetch(`${base}/api/informe`)).json();
   assert.equal(r.datos.ventas, 1);
   assert.match(r.texto, /Ventas: 1/);
+  const manana = app.informe(Date.now() + 26 * H);
+  assert.equal(manana.datos.chats, 0, 'los chats de ayer no cuentan en el informe de hoy');
+  assert.equal(manana.datos.ventas, 0);
+});
+
+test('gerencia: con dos solicitudes abiertas pregunta cuál, y "sí #N" aprueba la correcta con su condición', async () => {
+  await charla(21, ['quiero el iphone 16', 'nuevo', '128', 'de contado', 'no', 'Cabecera']);
+  await charla(22, ['quiero el iphone 15', 'de contado', 'no', 'Cuarta Etapa']);
+  const a = await app.pedirDescuento({ conversacion: '21', valor: 100000, asesora: 'Sofía' });
+  const b = await app.pedirDescuento({ conversacion: '22', valor: 50000, asesora: 'Ana' });
+  bandeja.length = 0;
+  await app.mensajeGerencia({ from: '573000000000', type: 'text', text: { body: 'Sí, dale' } });
+  assert.equal(bandeja.filter((x) => x.cuerpo?.private === true).length, 0, 'no adivina');
+  assert.match(bandeja.find((x) => x.servicio === 'whatsapp').cuerpo.text.body, /2 solicitudes abiertas/);
+  bandeja.length = 0;
+  await app.mensajeGerencia({ from: '573000000000', type: 'text', text: { body: `Dale el #${b.codigo}, pero que se lleve el forro` } });
+  const nota = bandeja.find((x) => x.cuerpo?.private === true);
+  assert.ok(nota.url.includes('/conversations/22/'), 'se aplica a la solicitud que dijo');
+  assert.match(nota.cuerpo.content, /APROBÓ.*Condición: que se lleve el forro/);
+  assert.equal(store.descuento.abiertos().map((x) => x.codigo).join(), String(a.codigo));
+});
+
+test('seguridad: sin META_APP_SECRET la firma solo se acepta en modo de prueba', async () => {
+  const { firmaValida } = await import('../src/firma.js');
+  assert.equal(firmaValida(Buffer.from('{}'), undefined, ''), false);
+  assert.equal(firmaValida(Buffer.from('{}'), undefined, '', { permitirSinSecreto: true }), true);
 });
 
 test('IA: completa lo que las reglas no entendieron y lo que no sabe lo pasa a una persona', () => {

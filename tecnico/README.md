@@ -35,7 +35,10 @@ Sin `META_ACCESS_TOKEN` o sin `CHATWOOT_BOT_TOKEN`, copiloto-core arranca en **m
    - Campos: `messages`, `history`, `smb_app_state_sync`, `smb_message_echoes`
 4. Cree un **usuario del sistema** con un token permanente para `META_ACCESS_TOKEN`.
 5. Pida la aprobación de las plantillas:
-   - `seguimiento_disponible` (parámetros: nombre, equipo)
+   - `seguimiento_disponible` (marketing; parámetros: nombre, equipo)
+   - `seguimiento_objecion` (marketing; parámetros: nombre, ayuda)
+   - `credito_aprobado_recordatorio` (utilidad; parámetros: nombre, entidad, equipo, sede)
+   - `credito_estudio_recordatorio` (utilidad; parámetros: nombre, equipo)
    - `aviso_gerencia` (parámetro: texto)
 6. Para la atribución, cree un dataset en Events Manager enlazado a la cuenta de WhatsApp (`META_DATASET_ID`).
 
